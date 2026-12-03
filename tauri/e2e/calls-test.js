@@ -41,17 +41,19 @@ export async function runCalls(api, env) {
     const m = await T('getMatrix', () => api.getMatrix({ rowType: 'system-requirement', colType: 'test-case', query: {} }), (v) => !!v)
     const q = await T('queryItems', () => api.queryItems({ limit: 1 }), (v) => typeof v.total === 'number')
     const probe = { matrixRows: m?.rows?.length, matrixCols: m?.cols?.length, items: q?.total }
-    // trips to Rust for one item: open it, save it (only where the engine can count them — Tauri)
-    if (env.trips) {
+    // one edit and save in the big project (what the owner feels); trips to Rust only where the engine counts them (Tauri)
+    {
       const diff = (a, b) => Object.fromEntries(Object.entries(b).map(([k, v]) => [k, v - (a[k] ?? 0)]).filter(([, v]) => v > 0))
       const first = (await api.queryItems({ limit: 1 })).items?.[0]
-      const t0 = await env.trips()
+      const t0 = env.trips ? await env.trips() : {}
       const d = await T('getItem', () => api.getItem(first.id), (v) => !!v?.revision)
-      const t1 = await env.trips()
+      const t1 = env.trips ? await env.trips() : {}
       await T('saveItem', () => api.saveItem({ ...d.item, title: `${d.item.title} ` }, d.revision), (v) => v && v.ok === true)
-      const t2 = await env.trips()
-      probe.tripsOpenItem = diff(t0, t1)
-      probe.tripsSaveItem = diff(t1, t2)
+      const t2 = env.trips ? await env.trips() : {}
+      if (env.trips) {
+        probe.tripsOpenItem = diff(t0, t1)
+        probe.tripsSaveItem = diff(t1, t2)
+      }
     }
     if (env.pdf) {
       await env.answer({ save: [env.pdf] })

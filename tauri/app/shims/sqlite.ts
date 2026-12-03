@@ -1,8 +1,8 @@
 // node:sqlite (DatabaseSync) for reqochet's index, on the official SQLite WebAssembly build (with FTS5): the same SQL
 // runs unchanged. The index is only a cache. It is a database file in the web view's own storage (OPFS, one file per
 // project, named like Electron's cache file) that SQLite keeps up to date itself, with the same large page cache as
-// reqochet-dev 1.0.3. Where that storage is missing, it falls back to memory: loaded from its file at open and
-// written back when it is closed.
+// reqochet-dev 1.0.3. A new index is built in memory and copied into that storage in one piece. Where that storage is
+// missing, it falls back to memory: loaded from its file at open and saved back after changes.
 import { sqlite3, norm, indexPool, speedOn } from './env'
 import { coreSyncBytes } from './core'
 import { writeFile, mkdir, rename } from './fs-promises'
@@ -82,6 +82,8 @@ export class DatabaseSync {
   isOpen = true
   private persistent = false
   private poolName = ''
+  /** Built in memory this time; copied into the pool under this name (empty: not built in memory for the pool). */
+  private poolTarget = ''
   /** Runs a database step; a damaged file (SQLite says so) is closed and deleted, so the next start rebuilds it. */
   guard<T>(step: () => T): T {
     try {
@@ -103,6 +105,14 @@ export class DatabaseSync {
   }
   constructor(file: string) {
     this.file = file === ':memory:' ? null : norm(file)
+    if (this.file && indexPool && !(indexPool.getFileNames() as string[]).includes(poolNameOf(this.file))) {
+      // No index yet: build it in memory (writing it page by page into the file storage made the first opening about
+      // 2.5× slower) and copy it into the file storage in one piece, 2 s after the last change and at close. The next
+      // start opens that file and keeps it up to date in place.
+      this.poolTarget = poolNameOf(this.file)
+      this.db = new sqlite3.oo1.DB(':memory:')
+      return
+    }
     if (this.file && indexPool) {
       // <cache folder>/<sha1 of the project>.sqlite → one database in the pool under the same relative name
       this.poolName = poolNameOf(this.file)
@@ -153,6 +163,10 @@ export class DatabaseSync {
       return
     }
     this.dirty = false
+    if (this.poolTarget) {
+      this.toPool(bytes)
+      return
+    }
     const file = this.file
     // atomic: a half-written copy must never be loaded as the index
     void mkdir(dirname(file), { recursive: true })
@@ -160,6 +174,19 @@ export class DatabaseSync {
       .then(() => rename(`${file}.tmp`, file))
       .catch(() => {
         this.dirty = true
+      })
+  }
+  /** Into the pool: the old copy goes first, and the pool names the new one only once it is fully written — a crash in
+   *  between leaves no index (rebuilt at the next start), never a half-written one. */
+  private toPool(bytes: Uint8Array): void {
+    void Promise.resolve()
+      .then(() => {
+        if ((indexPool.getFileNames() as string[]).includes(this.poolTarget)) indexPool.unlink(this.poolTarget)
+        return indexPool.importDb(this.poolTarget, bytes)
+      })
+      .catch((e: unknown) => {
+        this.dirty = true
+        ;(globalThis as { __rqLog?: { error(m: string): void } }).__rqLog?.error(`Index copy into the file storage failed: ${String(e)}`)
       })
   }
   prepare(sql: string): StatementSync {
@@ -184,7 +211,8 @@ export class DatabaseSync {
       }
     }
     this.db.close()
-    if (bytes && this.file) {
+    if (bytes && this.poolTarget) this.toPool(bytes)
+    else if (bytes && this.file) {
       const file = this.file
       void mkdir(dirname(file), { recursive: true })
         .then(() => writeFile(`${file}.tmp`, bytes as Uint8Array))
