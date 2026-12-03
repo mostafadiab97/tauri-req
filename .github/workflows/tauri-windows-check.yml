@@ -179,7 +179,7 @@ jobs:
           npm run gen:scenario -- "$env:RUNNER_TEMP\sandbox" 10005
           if ($LASTEXITCODE) { exit 1 }
 
-      - name: Lessons — Electron index base: today (WAL + NORMAL), 10k and 50k
+      - name: Lessons — Electron index base — today (WAL + NORMAL), 10k and 50k
         if: inputs.scope == 'lessons'
         timeout-minutes: 5
         continue-on-error: true
@@ -192,7 +192,7 @@ jobs:
           $env:REQOCHET_TEST_DATA = '50000'; $env:REQOCHET_LABEL = 'Electron base 50k'
           node tauri/e2e/calls-electron.mjs "$PWD" tauri/e2e/out/exp-base-50k.json
 
-      - name: Lessons — Electron index cache: page cache as in 1.0.3, 10k and 50k
+      - name: Lessons — Electron index cache — page cache as in 1.0.3, 10k and 50k
         if: inputs.scope == 'lessons'
         timeout-minutes: 5
         continue-on-error: true
@@ -205,7 +205,7 @@ jobs:
           $env:REQOCHET_TEST_DATA = '50000'; $env:REQOCHET_LABEL = 'Electron cache 50k'
           node tauri/e2e/calls-electron.mjs "$PWD" tauri/e2e/out/exp-cache-50k.json
 
-      - name: Lessons — Electron index memory: index in memory (upper bound of build-in-memory), 10k and 50k
+      - name: Lessons — Electron index memory — index in memory (upper bound of build-in-memory), 10k and 50k
         if: inputs.scope == 'lessons'
         timeout-minutes: 5
         continue-on-error: true
@@ -218,7 +218,7 @@ jobs:
           $env:REQOCHET_TEST_DATA = '50000'; $env:REQOCHET_LABEL = 'Electron memory 50k'
           node tauri/e2e/calls-electron.mjs "$PWD" tauri/e2e/out/exp-memory-50k.json
 
-      - name: Lessons — Electron index nojournal: no journal, no syncs, 10k and 50k
+      - name: Lessons — Electron index nojournal — no journal, no syncs, 10k and 50k
         if: inputs.scope == 'lessons'
         timeout-minutes: 5
         continue-on-error: true
