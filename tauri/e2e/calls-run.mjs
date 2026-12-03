@@ -12,7 +12,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 const exe = process.env.REQOCHET_TAURI_EXE
 const out = process.argv[2] ?? join(here, 'out', 'calls-tauri.json')
 mkdirSync(dirname(out), { recursive: true })
-const userData = mkdtempSync(join(tmpdir(), 'rq-calls-user-'))
+const userData = process.env.REQOCHET_USER_DATA ?? mkdtempSync(join(tmpdir(), 'rq-calls-user-'))
 const started = Date.now()
 const child = spawn(exe, [], { stdio: 'inherit', env: { ...process.env, REQOCHET_TEST: process.env.REQOCHET_PROBE_REPO ? 'probe' : process.env.REQOCHET_ONLY_DATA ? 'data' : 'calls', REQOCHET_TEST_OUT: out, REQOCHET_USER_DATA: userData } })
 const timer = setTimeout(() => child.kill(), 5 * 60_000)
@@ -34,7 +34,7 @@ if (!partial || partial.partial) {
   process.exit(1)
 }
 const result = JSON.parse(readFileSync(out, 'utf8'))
-const label = `Tauri ${(/calls-tauri-?(\w*)\.json$/.exec(out)?.[1] ?? '').toUpperCase()}`.trim()
+const label = process.env.REQOCHET_LABEL ?? `Tauri ${(/calls-tauri-?(\w*)\.json$/.exec(out)?.[1] ?? '').toUpperCase()}`.trim()
 summarize(result, label)
 // the PDF really is a PDF (the call only reports ok)
 if (result.out) {

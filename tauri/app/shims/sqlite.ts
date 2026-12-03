@@ -1,10 +1,11 @@
 // node:sqlite (DatabaseSync) for reqochet's index, on the official SQLite WebAssembly build (with FTS5): the same SQL
-// runs unchanged. The index is only a cache: it lives in memory, is loaded from its file at open and written back
-// when it is closed (a crash loses only the cache; reqochet rebuilds it from the files).
-import { Buffer } from 'buffer'
-import { sqlite3, norm } from './env'
-import { syncCall } from './fsbase'
-import { writeFile, mkdir } from './fs-promises'
+// runs unchanged. The index is only a cache. It is a database file in the web view's own storage (OPFS, one file per
+// project, named like Electron's cache file) that SQLite keeps up to date itself, with the same large page cache as
+// reqochet-dev 1.0.3. Where that storage is missing, it falls back to memory: loaded from its file at open and
+// written back when it is closed.
+import { sqlite3, norm, indexPool, speedOn } from './env'
+import { coreSyncBytes } from './core'
+import { writeFile, mkdir, rename } from './fs-promises'
 import { dirname } from 'pathe'
 
 type Value = string | number | bigint | null | Uint8Array
@@ -39,7 +40,7 @@ class StatementSync {
     this.bind(params)
     this.s.step()
     this.s.reset()
-    this.owner.dirty = true
+    this.owner.changed()
     const db = this.owner.db
     return { changes: db.changes(), lastInsertRowid: Number(sqlite3.capi.sqlite3_last_insert_rowid(db.pointer)) }
   }
@@ -73,13 +74,21 @@ export class DatabaseSync {
   private file: string | null
   private stmts: StatementSync[] = []
   isOpen = true
+  private persistent = false
   constructor(file: string) {
     this.file = file === ':memory:' ? null : norm(file)
+    if (this.file && indexPool) {
+      // <cache folder>/<sha1 of the project>.sqlite → one database in the pool, same name
+      this.db = new indexPool.OpfsSAHPoolDb(`/${this.file.split('/').pop()}`)
+      this.persistent = true
+      this.db.exec('PRAGMA cache_size = -131072; PRAGMA temp_store = MEMORY;')
+      return
+    }
     this.db = new sqlite3.oo1.DB(':memory:')
     if (this.file) {
       try {
-        const bytes = Buffer.from(syncCall<string>({ op: 'read', path: this.file, b64: true }), 'base64')
-        if (bytes.length) {
+        const bytes = coreSyncBytes(this.file)
+        if (bytes && bytes.length) {
           const capi = sqlite3.capi
           const p = sqlite3.wasm.allocFromTypedArray(bytes)
           const rc = capi.sqlite3_deserialize(this.db.pointer, 'main', p, bytes.length, bytes.length, capi.SQLITE_DESERIALIZE_FREEONCLOSE | capi.SQLITE_DESERIALIZE_RESIZEABLE)
@@ -91,9 +100,36 @@ export class DatabaseSync {
     }
   }
   exec(sql: string): void {
-    // WAL and synchronous settings mean nothing for an in-memory database
-    this.db.exec(sql.replace(/PRAGMA\s+(journal_mode|synchronous)\s*=\s*\w+;?/gi, ''))
+    // WAL needs shared memory, which neither the file pool nor memory has; synchronous means nothing in memory
+    this.db.exec(sql.replace(this.persistent ? /PRAGMA\s+journal_mode\s*=\s*\w+;?/gi : /PRAGMA\s+(journal_mode|synchronous)\s*=\s*\w+;?/gi, ''))
+    this.changed()
+  }
+  /** In memory: save a copy 2 s after the last change (the app may be quit at any moment; it is only a cache). */
+  private saveTimer: ReturnType<typeof setTimeout> | null = null
+  changed(): void {
     this.dirty = true
+    if (this.persistent || !this.file || !speedOn()) return
+    if (this.saveTimer) clearTimeout(this.saveTimer)
+    this.saveTimer = setTimeout(() => this.saveCopy(), 2000)
+  }
+  private saveCopy(): void {
+    this.saveTimer = null
+    if (!this.isOpen || !this.file || !this.dirty) return
+    let bytes: Uint8Array
+    try {
+      bytes = sqlite3.capi.sqlite3_js_db_export(this.db.pointer) as Uint8Array
+    } catch {
+      return
+    }
+    this.dirty = false
+    const file = this.file
+    // atomic: a half-written copy must never be loaded as the index
+    void mkdir(dirname(file), { recursive: true })
+      .then(() => writeFile(`${file}.tmp`, bytes))
+      .then(() => rename(`${file}.tmp`, file))
+      .catch(() => {
+        this.dirty = true
+      })
   }
   prepare(sql: string): StatementSync {
     const s = new StatementSync(this, sql)
@@ -103,6 +139,11 @@ export class DatabaseSync {
   close(): void {
     if (!this.isOpen) return
     this.isOpen = false
+    if (this.persistent) {
+      this.db.close()
+      return
+    }
+    if (this.saveTimer) clearTimeout(this.saveTimer)
     let bytes: Uint8Array | null = null
     if (this.file && this.dirty) {
       try {
@@ -115,7 +156,8 @@ export class DatabaseSync {
     if (bytes && this.file) {
       const file = this.file
       void mkdir(dirname(file), { recursive: true })
-        .then(() => writeFile(file, bytes as Uint8Array))
+        .then(() => writeFile(`${file}.tmp`, bytes as Uint8Array))
+        .then(() => rename(`${file}.tmp`, file))
         .catch(() => {})
     }
   }

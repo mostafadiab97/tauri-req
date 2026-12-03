@@ -66,3 +66,13 @@ export function coreSync<T>(req: Record<string, unknown>): T {
   if (r.err) throw toNodeError(r.err, String(req.path ?? ''))
   return r.ok as T
 }
+
+/** A whole file as bytes, synchronously (the index at open — a worker may make synchronous binary requests). */
+export function coreSyncBytes(path: string): Uint8Array | null {
+  tripStats['sync:readBytes'] = (tripStats['sync:readBytes'] ?? 0) + 1
+  const x = new XMLHttpRequest()
+  x.open('POST', url('read', { path }), false)
+  x.responseType = 'arraybuffer'
+  x.send(null)
+  return x.status === 200 ? new Uint8Array(x.response as ArrayBuffer) : null
+}

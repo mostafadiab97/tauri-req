@@ -22,8 +22,16 @@ export interface Info {
 export let info: Info
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export let sqlite3: any
+/** The index's file storage (SQLite's OPFS pool, in this web view's own data folder), or null: in memory only. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export let indexPool: any = null
+export let indexPoolError = ''
 
 /** Windows paths are kept with forward slashes inside the core (pathe); Windows accepts both. */
+/** The speed work of Dec 2026 (persistent index, folder listings with status, known folders, one-call atomic write);
+ * off only for before/after measurements (REQOCHET_SPEED=off). */
+export const speedOn = (): boolean => info?.env.REQOCHET_SPEED !== 'off'
+
 export const norm = (p: string): string => (info?.platform === 'win32' ? p.replace(/\\/g, '/') : p)
 
 type Listener = (payload: { id: number; event: string; name: string | null }) => void
@@ -83,4 +91,15 @@ export async function initEnv(): Promise<void> {
     const p = m.payload as Parameters<Listener>[0]
     watchListeners.get(p.id)?.(p)
   })
+  // the index as a real database file that keeps itself up to date (like Electron's), not a copy in memory that is
+  // saved only when a project is closed — quitting the app never did that, so every start rebuilt the whole index
+  // tests only: REQOCHET_SPEED=off measures the preview as it was before the speed work (build 3)
+  if (info.env.REQOCHET_SPEED === 'off') return
+  try {
+    indexPool = await sqlite3.installOpfsSAHPoolVfs({ name: 'reqochet-index', directory: '.reqochet-index', initialCapacity: 8 })
+    await indexPool.reserveMinimumCapacity(8)
+  } catch (e) {
+    indexPool = null
+    indexPoolError = String((e as Error)?.message ?? e)
+  }
 }

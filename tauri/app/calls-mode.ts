@@ -57,6 +57,7 @@ export async function runCallsMode(dataCount: number, onlyData = false, probe: {
       tmp: (name: string) => hook('tmp', name),
       git: (cwd: string, args: string[]) => hook('git', cwd, args),
       write: (path: string, content: string) => hook('write', path, content),
+      removeOutside: (path: string) => hook('removeOutside', path),
       answer: (a: unknown) => hook('answer', a),
       dataCount,
       onlyData,

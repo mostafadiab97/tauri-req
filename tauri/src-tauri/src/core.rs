@@ -119,7 +119,15 @@ pub async fn handle(app: AppHandle, label: String, req: Request<Vec<u8>>) -> Res
             }
             "batch" => {
                 let ops: Vec<fsops::BatchOp> = body(&req)?;
-                json(tauri::async_runtime::spawn_blocking(move || fsops::batch(ops)).await.map_err(bad)?)
+                // the time spent in Rust (the shim compares it with the whole trip)
+                let (results, us) = tauri::async_runtime::spawn_blocking(move || {
+                    let t = std::time::Instant::now();
+                    let r = fsops::batch(ops);
+                    (r, t.elapsed().as_micros() as u64)
+                })
+                .await
+                .map_err(bad)?;
+                json(serde_json::json!({ "results": results, "us": us }))
             }
             "mkdir" => {
                 let a: PathArgs = body(&req)?;

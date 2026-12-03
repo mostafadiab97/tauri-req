@@ -59,6 +59,8 @@ export async function runCalls(api, env) {
       await T('exportItems:pdf', () => api.exportItems({ scope: 'all', columns: ['id', 'title'], format: 'pdf' }), (v) => v && v.ok === true)
       probe.pdfMs = Math.round(performance.now() - t0)
     }
+    // a person keeps the app open longer than this test: let a saved index copy be written before the app ends
+    await new Promise((r) => setTimeout(r, 5000))
     return { results, totalMs: Math.round(performance.now() - started), out: null, data: null, probe }
   }
 
@@ -149,6 +151,15 @@ export async function runCalls(api, env) {
   await T('mergeDocument', () => api.mergeDocument('Third', doc), isOk)
   await api.createDocument('Fourth').catch(() => null)
   await T('deleteDocument', () => api.deleteDocument('Fourth'), isOk)
+  // a folder removed outside the app (Explorer) between two saves: the second save must still work
+  if (env.removeOutside) {
+    await api.createDocument('Gone').catch(() => null)
+    const g1 = await api.newItem(t, undefined, undefined, 'Gone').catch(() => null)
+    await T('saveItem:new document', () => api.saveItem({ ...g1, title: 'In a folder that will vanish' }, null), isOk)
+    await env.removeOutside(`${root}${root.includes('\\') ? '\\' : '/'}requirements${root.includes('\\') ? '\\' : '/'}Gone`)
+    const g2 = await api.newItem(t, undefined, undefined, 'Gone').catch(() => null)
+    await T('saveItem:folder removed outside', () => api.saveItem({ ...g2, title: 'Saved after the folder vanished' }, null), isOk)
+  }
   await T('renameProjectFolder', () => api.renameProjectFolder(), hasOk)
   await T('fixFileName', () => api.fixFileName(a.id), hasOk)
   await T('renewCopyId', () => api.renewCopyId(dup?.newId ?? b.id), hasOk)

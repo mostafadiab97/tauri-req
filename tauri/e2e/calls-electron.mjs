@@ -14,7 +14,7 @@ const out = process.argv[3] ?? join(here, 'out', 'calls-electron.json')
 const packaged = app.toLowerCase().endsWith('.exe')
 const require = createRequire(packaged ? import.meta.url : join(app, 'package.json'))
 const { _electron } = require('playwright-core')
-const user = join(packaged ? process.env.RUNNER_TEMP ?? dirname(app) : join(app, '..'), `rq-calls-electron-user-${Date.now()}`)
+const user = process.env.REQOCHET_USER_DATA ?? join(packaged ? process.env.RUNNER_TEMP ?? dirname(app) : join(app, '..'), `rq-calls-electron-user-${Date.now()}`)
 const linux = process.platform === 'linux' ? ['--no-sandbox', '--disable-gpu'] : []
 const e = packaged
   ? await _electron.launch({ executablePath: app, args: [`--user-data-dir=${user}`] })
@@ -51,6 +51,6 @@ globalThis.performance ??= { now: () => Date.now() }
 const result = await runCalls(api, env)
 mkdirSync(dirname(out), { recursive: true })
 writeFileSync(out, JSON.stringify({ engine: 'electron', ...result }, null, 1))
-summarize(result, 'Electron')
+summarize(result, process.env.REQOCHET_LABEL ?? 'Electron')
 await e.evaluate(({ app: a }) => a.exit(0)).catch(() => {})
 process.exit(0)

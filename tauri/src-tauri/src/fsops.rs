@@ -144,6 +144,28 @@ pub fn readdir(path: &str) -> R<Vec<Entry>> {
     Ok(out)
 }
 
+/// A folder's entries with size, change time and kind in one call (re-sync: one call per folder instead of one status
+/// check per file). The entry's own metadata does not follow links (lstat); on Windows it comes with the listing itself.
+#[derive(Serialize)]
+pub struct EntryStat {
+    pub name: String,
+    pub kind: &'static str,
+    pub size: u64,
+    #[serde(rename = "mtimeMs")]
+    pub mtime_ms: f64,
+}
+
+pub fn readdir_stat(path: &str) -> R<Vec<EntryStat>> {
+    let mut out = Vec::new();
+    for d in fs::read_dir(path).map_err(|e| err(e, "scandir", path))? {
+        let d = d.map_err(|e| err(e, "scandir", path))?;
+        let Ok(m) = d.metadata() else { continue };
+        let mtime_ms = m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs_f64() * 1000.0).unwrap_or(0.0);
+        out.push(EntryStat { name: d.file_name().to_string_lossy().into_owned(), kind: kind_of(m.file_type()), size: m.len(), mtime_ms });
+    }
+    Ok(out)
+}
+
 pub fn stat(path: &str, link: bool) -> R<Stat> {
     let m = if link { fs::symlink_metadata(path) } else { fs::metadata(path) }.map_err(|e| err(e, if link { "lstat" } else { "stat" }, path))?;
     let mtime_ms = m
@@ -221,6 +243,45 @@ pub fn mkdtemp(prefix: &str) -> R<String> {
     Err(FsErr { code: "EEXIST".into(), message: format!("mkdtemp failed for {prefix}") })
 }
 
+/// reqochet's writeFileAtomic (src/modules/safe-files) in one call, same rules: write `<file>.<random>.tmp` in the same
+/// folder (removed again if writing fails), then rename it over the target, retried with the given waits while the
+/// error looks like a temporary Windows lock (EPERM, EBUSY, EACCES, EAGAIN, ENOTEMPTY). If the final rename fails the
+/// temporary file is KEPT and the error names it, so nothing typed is lost.
+pub fn atomic_write(path: &str, data: &[u8], mkdir_parent: bool, waits: &[u64]) -> R<()> {
+    if mkdir_parent {
+        if let Some(parent) = Path::new(path).parent() {
+            fs::create_dir_all(parent).map_err(|e| err(e, "mkdir", &parent.to_string_lossy()))?;
+        }
+    }
+    use rand::Rng;
+    let suffix: String = (0..4).map(|_| format!("{:02x}", rand::rng().random::<u8>())).collect();
+    let tmp = format!("{path}.{suffix}.tmp");
+    if let Err(e) = write(&tmp, data, false, true) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
+    }
+    let mut attempt = 0;
+    loop {
+        match fs::rename(&tmp, path) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                let code = node_code(&e);
+                let transient = matches!(code, "EPERM" | "EBUSY" | "EACCES" | "EAGAIN" | "ENOTEMPTY");
+                match waits.get(attempt) {
+                    Some(ms) if transient => {
+                        std::thread::sleep(std::time::Duration::from_millis(*ms));
+                        attempt += 1;
+                    }
+                    _ => {
+                        let base = err(e, "rename", &tmp);
+                        return Err(FsErr { code: base.code, message: format!("{} — the new content was kept in {tmp}", base.message) });
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// One request of the synchronous channel (the few `…Sync` calls of the core: existsSync, mkdirSync, the log file).
 #[derive(Deserialize)]
 pub struct SyncReq {
@@ -290,6 +351,12 @@ pub struct BatchOp {
     pub recursive: bool,
     #[serde(default)]
     pub force: bool,
+    /// atomic_write: create the parent folder first
+    #[serde(default)]
+    pub mkdir: bool,
+    /// atomic_write: waits (ms) between rename attempts while Windows holds a lock
+    #[serde(default)]
+    pub waits: Vec<u64>,
 }
 
 fn one(o: &BatchOp) -> serde_json::Value {
@@ -306,6 +373,11 @@ fn one(o: &BatchOp) -> serde_json::Value {
             "stat" => json!(stat(&o.path, false)?),
             "lstat" => json!(stat(&o.path, true)?),
             "readdir" => json!(readdir(&o.path)?),
+            "readdir_stat" => json!(readdir_stat(&o.path)?),
+            "atomic_write" => {
+                atomic_write(&o.path, &b64.decode(&o.data).unwrap_or_default(), o.mkdir, &o.waits)?;
+                json!(null)
+            }
             "rename" => {
                 rename(&o.path, &o.to)?;
                 json!(null)
@@ -334,4 +406,50 @@ pub fn batch(ops: Vec<BatchOp>) -> Vec<serde_json::Value> {
         let parts: Vec<_> = ops.chunks(chunk).map(|c| s.spawn(move || c.iter().map(one).collect::<Vec<_>>())).collect();
         parts.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("rq-fsops-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn atomic_write_replaces_the_file_and_leaves_no_temporary_file() {
+        let d = temp("aw");
+        let f = d.join("sub").join("REQ-1.md");
+        let p = f.to_string_lossy().to_string();
+        atomic_write(&p, b"first", true, &[]).unwrap();
+        atomic_write(&p, b"second", false, &[]).unwrap();
+        assert_eq!(fs::read(&f).unwrap(), b"second");
+        let left: Vec<_> = fs::read_dir(f.parent().unwrap()).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(left.len(), 1, "only the file itself, no .tmp left: {left:?}");
+    }
+
+    #[test]
+    fn atomic_write_without_the_folder_fails_and_leaves_nothing() {
+        let d = temp("aw-missing");
+        let p = d.join("missing").join("REQ-2.md").to_string_lossy().to_string();
+        let e = atomic_write(&p, b"x", false, &[]).unwrap_err();
+        assert_eq!(e.code, "ENOENT");
+        assert!(!d.join("missing").exists());
+    }
+
+    #[test]
+    fn a_failed_rename_keeps_the_content_and_names_the_temporary_file() {
+        let d = temp("aw-keep");
+        // the target is a non-empty folder: the rename cannot replace it
+        let target = d.join("REQ-3.md");
+        fs::create_dir_all(target.join("inside")).unwrap();
+        let p = target.to_string_lossy().to_string();
+        let e = atomic_write(&p, b"typed text", false, &[]).unwrap_err();
+        assert!(e.message.contains("the new content was kept in"), "{}", e.message);
+        let tmp = e.message.rsplit("kept in ").next().unwrap().to_string();
+        assert_eq!(fs::read(&tmp).unwrap(), b"typed text");
+    }
 }

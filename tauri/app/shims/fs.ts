@@ -5,6 +5,7 @@ import { Buffer } from 'buffer'
 import * as promisesApi from './fs-promises'
 import { Dirent, Stats, encodingOf, syncCall, type Kind } from './fsbase'
 import { norm, watchListeners } from './env'
+import { forget, forgetAll } from './statcache'
 
 export const promises = promisesApi
 export const constants = promisesApi.constants
@@ -26,8 +27,8 @@ export function readFileSync(path: string, opts?: unknown): string | Buffer {
 const toData = (data: string | Uint8Array): { data: string; b64: boolean } =>
   typeof data === 'string' ? { data, b64: false } : { data: Buffer.from(data).toString('base64'), b64: true }
 
-export const writeFileSync = (path: string, data: string | Uint8Array): void => void syncCall({ op: 'write', path: norm(String(path)), ...toData(data) })
-export const appendFileSync = (path: string, data: string | Uint8Array): void => void syncCall({ op: 'append', path: norm(String(path)), ...toData(data) })
+export const writeFileSync = (path: string, data: string | Uint8Array): void => void (forget(norm(String(path))), syncCall({ op: 'write', path: norm(String(path)), ...toData(data) }))
+export const appendFileSync = (path: string, data: string | Uint8Array): void => void (forget(norm(String(path))), syncCall({ op: 'append', path: norm(String(path)), ...toData(data) }))
 export const mkdirSync = (path: string, opts?: { recursive?: boolean }): string | undefined =>
   syncCall<string | null>({ op: 'mkdir', path: norm(String(path)), flag: !!opts?.recursive }) ?? undefined
 export function readdirSync(path: string, opts?: { withFileTypes?: boolean }): string[] | Dirent[] {
@@ -43,8 +44,9 @@ export function statSync(path: string, opts?: { throwIfNoEntry?: boolean }): Sta
     throw e
   }
 }
-export const renameSync = (from: string, to: string): void => void syncCall({ op: 'rename', path: norm(String(from)), to: norm(String(to)) })
+export const renameSync = (from: string, to: string): void => void (forget(norm(String(from))), forget(norm(String(to))), syncCall({ op: 'rename', path: norm(String(from)), to: norm(String(to)) }))
 export const rmSync = (path: string, opts?: { recursive?: boolean; force?: boolean }): void => {
+  forget(norm(String(path)))
   try {
     syncCall({ op: 'rm', path: norm(String(path)), flag: !!opts?.recursive })
   } catch (e) {
@@ -62,6 +64,9 @@ export function watch(dir: string, _opts: unknown, listener?: (event: string, na
   let closed = false
   watchListeners.set(id, (p) => {
     if (closed) return
+    // anything changed in a watched folder: no cached status for it any more
+    if (p.name) forget(`${norm(String(dir))}/${p.name}`)
+    else forgetAll()
     if (p.event === 'error') w.emit('error', new Error('folder watch failed'))
     else listener?.(p.event, p.name)
   })

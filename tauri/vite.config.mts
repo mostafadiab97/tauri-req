@@ -16,6 +16,8 @@ const alias = [
   { find: /^node:sqlite$/, replacement: shim('sqlite.ts') },
   { find: /^(node:)?events$/, replacement: resolve(__dirname, 'node_modules/events/events.js') },
   { find: /^(node:)?buffer$/, replacement: resolve(__dirname, 'node_modules/buffer/index.js') },
+  // reqochet's safe-files with the atomic write as one Rust call (app/safe-files.ts: same API and rules)
+  { find: /^(\.\.\/)+(modules\/)?safe-files$/, replacement: resolve(__dirname, 'app/safe-files.ts') },
   { find: /^electron$/, replacement: shim('electron.ts') },
   { find: /^electron-updater$/, replacement: shim('electron-updater.ts') }
 ]

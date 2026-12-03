@@ -6,18 +6,21 @@ import { coreJson } from './core'
 import { toNodeError } from './fsbase'
 
 export interface BatchOp {
-  op: 'read' | 'write' | 'stat' | 'lstat' | 'readdir' | 'rename' | 'rm' | 'mkdir'
+  op: 'read' | 'write' | 'stat' | 'lstat' | 'readdir' | 'readdir_stat' | 'rename' | 'rm' | 'mkdir' | 'atomic_write'
   path: string
   to?: string
   data?: string
   flag?: string
   recursive?: boolean
   force?: boolean
+  mkdir?: boolean
+  waits?: number[]
 }
 
 let queue: { op: BatchOp; resolve: (v: unknown) => void; reject: (e: unknown) => void }[] = []
 let scheduled = false
-export const batchStats = { calls: 0, ops: 0 }
+/** calls = trips, ops = file calls carried, rustMs = time inside Rust, tripMs = whole trips (both summed) */
+export const batchStats = { calls: 0, ops: 0, rustMs: 0, tripMs: 0, byOp: {} as Record<string, number> }
 
 const flush = async (): Promise<void> => {
   scheduled = false
@@ -27,8 +30,13 @@ const flush = async (): Promise<void> => {
     const part = items.slice(i, i + 2000)
     batchStats.calls++
     batchStats.ops += part.length
+    for (const p of part) batchStats.byOp[p.op.op] = (batchStats.byOp[p.op.op] ?? 0) + 1
     try {
-      const res = await coreJson<({ ok: unknown } | { err: { code: string; message: string } })[]>('batch', part.map((p) => p.op))
+      const t0 = performance.now()
+      const reply = await coreJson<{ results: ({ ok: unknown } | { err: { code: string; message: string } })[]; us: number }>('batch', part.map((p) => p.op))
+      batchStats.tripMs += performance.now() - t0
+      batchStats.rustMs += reply.us / 1000
+      const res = reply.results
       res.forEach((r, j) => {
         const it = part[j]
         if (!it) return

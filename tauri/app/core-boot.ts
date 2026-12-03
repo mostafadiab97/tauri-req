@@ -8,7 +8,7 @@ import { removeStalePdfFolders } from '../../src/main/pdf'
 import { Channels } from '../../src/shared/api'
 import { startWindowMode, windowIcon } from '../../src/main/windowIcon'
 import { BrowserWindow, handlers, listeners, mainSender, refreshSystemDark } from './shims/electron'
-import { info } from './shims/env'
+import { info, indexPool, indexPoolError } from './shims/env'
 
 const paths: Paths = {
   configDir: join(info.paths.resources as string, 'config'),
@@ -24,6 +24,7 @@ const { log } = services
 ;(globalThis as Record<string, unknown>).__rqLog = log
 log.info(`${info.name} ${info.version} starting — ${info.platform} ${info.arch}, Tauri, ${navigator.userAgent}, packaged=${info.packaged}`)
 log.info(`Config folder: ${paths.configDir}`)
+log.info(indexPool ? 'Index: database files in the web view storage (kept up to date)' : `Index: in memory (file storage not available: ${indexPoolError})`)
 addEventListener('error', (e) => log.error('Unexpected error in core', e.error))
 addEventListener('unhandledrejection', (e) => log.error('Unhandled promise rejection in core', e.reason))
 

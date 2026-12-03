@@ -5,6 +5,7 @@ import { mkdtemp, writeFile } from './shims/fs-promises'
 import { tmpdir } from './shims/small'
 import { dialog, handlers } from './shims/electron'
 import { batchStats } from './shims/batch'
+import { coreJson } from './shims/core'
 import { tripStats } from './shims/core'
 
 export function registerTestHook(): void {
@@ -24,6 +25,9 @@ export function registerTestHook(): void {
         return new Promise((resolve, reject) =>
           execFile('git', args[1] as string[], { cwd: args[0] as string, env: (globalThis as unknown as { process: { env: Record<string, string> } }).process.env }, (err, stdout) => (err ? reject(err) : resolve(stdout)))
         )
+      case 'removeOutside':
+        // straight to Rust, past the shims' memory — as if Explorer deleted it
+        return coreJson('rm', { path: args[0] as string, recursive: true, force: true })
       case 'write':
         return writeFile(args[0] as string, args[1] as string)
       case 'answer': {
