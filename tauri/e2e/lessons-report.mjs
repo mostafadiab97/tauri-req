@@ -12,6 +12,14 @@ const load = (f) => {
 }
 const t = load(tf)
 const e = load(ef)
+if (!t && e) {
+  // only one app measured: print its release self-test
+  const total = e.releaseSteps.reduce((a, [, ms]) => a + ms, 0)
+  const line = `${process.env.REQOCHET_LABEL ?? 'Electron'}: release self-test ${total} ms; Git ${e.releaseGit?.processes} processes, ${e.releaseGit?.ms} ms; one start ${e.gitStartMs} ms | ${e.releaseSteps.map(([n, ms]) => `${n}: ${ms}`).join(' | ')}`
+  console.log(line)
+  if (process.env.GITHUB_ACTIONS) console.log(`::notice title=Lessons (one app)::${line}`)
+  process.exit(0)
+}
 if (!t || !e) {
   console.log(`No lessons data (Tauri ${!!t}, Electron ${!!e})`)
   process.exit(0)

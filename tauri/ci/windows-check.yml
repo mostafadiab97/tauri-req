@@ -11,7 +11,7 @@ on:
       scope:
         description: 'all = everything; restart = update + restart diagnostics; installer = the owner''s preview installer; compare = 10,005-item project in both apps (matrix, PDF export, trips); lessons = release self-test step by step and Git process timings in both apps; speed = before/after the speed work and Electron (10k, 50k, re-open)'
         type: choice
-        options: [all, restart, installer, compare, speed, lessons]
+        options: [all, restart, installer, compare, speed, lessons, public]
         default: all
       upload:
         description: 'installer scope: keep the installer as a run artifact (7 days)'
@@ -88,7 +88,7 @@ jobs:
           echo "::notice title=Preview installer::$($setup.Name): $([math]::Round($setup.Length / 1MB, 1)) MB; build $([int]((Get-Date) - $t).TotalSeconds) s"
 
       - name: Build the update 0.0.2
-        if: inputs.scope != 'installer' && inputs.scope != 'compare' && inputs.scope != 'speed' && inputs.scope != 'lessons'
+        if: inputs.scope != 'installer' && inputs.scope != 'compare' && inputs.scope != 'speed' && inputs.scope != 'lessons' && inputs.scope != 'public'
         timeout-minutes: 15
         run: |
           Push-Location tauri; npx tauri build --config "$env:RUNNER_TEMP\ci-0.0.2.json"; $c = $LASTEXITCODE; Pop-Location
@@ -133,7 +133,7 @@ jobs:
           node tauri/e2e/lessons-report.mjs tauri/e2e/out/calls-tauri.json tauri/e2e/out/calls-electron.json
 
       - name: Lessons — release self-test of the public reqochet 1.0.1 and 1.0.2 installers (is the Git gap a 1.0.2 change?)
-        if: inputs.scope == 'lessons'
+        if: inputs.scope == 'lessons' || inputs.scope == 'public'
         timeout-minutes: 10
         continue-on-error: true
         env:
@@ -144,7 +144,7 @@ jobs:
             $dir = "$env:RUNNER_TEMP\pub-$v"
             gh release download "v$v" --repo $env:PUBLIC_REPO --pattern '*.exe' --dir $dir
             $setup = Get-ChildItem $dir -Filter *.exe | Select-Object -First 1
-            if (-not $setup) { Write-Output "::notice title=Lessons::public reqochet $v: no installer found"; continue }
+            if (-not $setup) { Write-Output "::notice title=Lessons::public reqochet ${v} - no installer found"; continue }
             Start-Process $setup.FullName -ArgumentList '/S' -Wait
             $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter 'reqochet*.exe' | Where-Object { $_.Name -notmatch 'Uninstall|tauri' } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
             Write-Output "installed $v at $($exe.FullName)"
@@ -369,13 +369,13 @@ jobs:
           if ($lines) { echo "::warning title=E2E scenarios failing (Tauri)::$(($lines -join ' %0A ').Replace('::', ': :'))" }
 
       - name: Single instance — a second start with the same data folder quits
-        if: inputs.scope != 'installer' && inputs.scope != 'compare' && inputs.scope != 'speed' && inputs.scope != 'lessons'
+        if: inputs.scope != 'installer' && inputs.scope != 'compare' && inputs.scope != 'speed' && inputs.scope != 'lessons' && inputs.scope != 'public'
         timeout-minutes: 5
         continue-on-error: true
         run: node tauri/e2e/single-instance.mjs
 
       - name: Update 0.0.1 → 0.0.2 and restart by itself; a changed installer must be refused
-        if: inputs.scope != 'installer' && inputs.scope != 'compare' && inputs.scope != 'speed' && inputs.scope != 'lessons'
+        if: inputs.scope != 'installer' && inputs.scope != 'compare' && inputs.scope != 'speed' && inputs.scope != 'lessons' && inputs.scope != 'public'
         timeout-minutes: 5
         run: |
           $srv = Start-Process python -ArgumentList '-m', 'http.server', '8765', '--directory', 'serve' -PassThru -WindowStyle Hidden
