@@ -88,7 +88,7 @@ jobs:
           echo "::notice title=Preview installer::$($setup.Name): $([math]::Round($setup.Length / 1MB, 1)) MB; build $([int]((Get-Date) - $t).TotalSeconds) s"
 
       - name: Build the update 0.0.2
-        if: inputs.scope != 'installer' && inputs.scope != 'compare' && inputs.scope != 'speed'
+        if: inputs.scope != 'installer' && inputs.scope != 'compare' && inputs.scope != 'speed' && inputs.scope != 'lessons'
         timeout-minutes: 15
         run: |
           Push-Location tauri; npx tauri build --config "$env:RUNNER_TEMP\ci-0.0.2.json"; $c = $LASTEXITCODE; Pop-Location
@@ -132,12 +132,104 @@ jobs:
           node tauri/e2e/calls-electron.mjs "$PWD" tauri/e2e/out/calls-electron.json
           node tauri/e2e/lessons-report.mjs tauri/e2e/out/calls-tauri.json tauri/e2e/out/calls-electron.json
 
+      - name: Lessons — release self-test of the public reqochet 1.0.1 and 1.0.2 installers (is the Git gap a 1.0.2 change?)
+        if: inputs.scope == 'lessons'
+        timeout-minutes: 10
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLIC_REPO: ${{ github.repository_owner }}/reqochet
+        run: |
+          foreach ($v in @('1.0.1', '1.0.2')) {
+            $dir = "$env:RUNNER_TEMP\pub-$v"
+            gh release download "v$v" --repo $env:PUBLIC_REPO --pattern '*.exe' --dir $dir
+            $setup = Get-ChildItem $dir -Filter *.exe | Select-Object -First 1
+            if (-not $setup) { Write-Output "::notice title=Lessons::public reqochet $v: no installer found"; continue }
+            Start-Process $setup.FullName -ArgumentList '/S' -Wait
+            $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter 'reqochet*.exe' | Where-Object { $_.Name -notmatch 'Uninstall|tauri' } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+            Write-Output "installed $v at $($exe.FullName)"
+            $env:REQOCHET_LABEL = "public reqochet $v"
+            node tauri/e2e/calls-electron.mjs $exe.FullName "tauri/e2e/out/calls-public-$v.json"
+            node tauri/e2e/lessons-report.mjs tauri/e2e/out/calls-tauri.json "tauri/e2e/out/calls-public-$v.json"
+          }
+
+      - name: Lessons — file reading as Electron's core does it, and cheaper variants (10k sandbox, 50k generated)
+        if: inputs.scope == 'lessons'
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          npm run gen:scenario -- "$env:RUNNER_TEMP\sandbox" 10005
+          npm run gen:repo -- "$env:RUNNER_TEMP\big" 50000
+          node tauri/e2e/lessons/fs-bench.mjs "$env:RUNNER_TEMP\sandbox\requirements" "10k sandbox"
+          node tauri/e2e/lessons/fs-bench.mjs "$env:RUNNER_TEMP\big\requirements" "50k"
+          $env:UV_THREADPOOL_SIZE = '16'
+          node tauri/e2e/lessons/fs-bench.mjs "$env:RUNNER_TEMP\big\requirements" "50k"
+
+      - name: Lessons — Electron's index with experiment switches (patched build, not committed)
+        if: inputs.scope == 'lessons'
+        timeout-minutes: 5
+        run: |
+          git apply tauri/e2e/lessons/electron-index-experiments.patch
+          npm run build
+
       - name: A sandbox-like project (10,005 items, the generator the sandbox was made with)
         if: inputs.scope == 'all' || inputs.scope == '' || inputs.scope == 'compare' || inputs.scope == 'speed'
         timeout-minutes: 5
         run: |
           npm run gen:scenario -- "$env:RUNNER_TEMP\sandbox" 10005
           if ($LASTEXITCODE) { exit 1 }
+
+      - name: Lessons — Electron index base: today (WAL + NORMAL), 10k and 50k
+        if: inputs.scope == 'lessons'
+        timeout-minutes: 5
+        continue-on-error: true
+        env:
+          REQOCHET_EXP: base
+          REQOCHET_ONLY_DATA: '1'
+        run: |
+          $env:REQOCHET_TEST_DATA = '10000'; $env:REQOCHET_LABEL = 'Electron base 10k'
+          node tauri/e2e/calls-electron.mjs "$PWD" tauri/e2e/out/exp-base-10k.json
+          $env:REQOCHET_TEST_DATA = '50000'; $env:REQOCHET_LABEL = 'Electron base 50k'
+          node tauri/e2e/calls-electron.mjs "$PWD" tauri/e2e/out/exp-base-50k.json
+
+      - name: Lessons — Electron index cache: page cache as in 1.0.3, 10k and 50k
+        if: inputs.scope == 'lessons'
+        timeout-minutes: 5
+        continue-on-error: true
+        env:
+          REQOCHET_EXP: cache
+          REQOCHET_ONLY_DATA: '1'
+        run: |
+          $env:REQOCHET_TEST_DATA = '10000'; $env:REQOCHET_LABEL = 'Electron cache 10k'
+          node tauri/e2e/calls-electron.mjs "$PWD" tauri/e2e/out/exp-cache-10k.json
+          $env:REQOCHET_TEST_DATA = '50000'; $env:REQOCHET_LABEL = 'Electron cache 50k'
+          node tauri/e2e/calls-electron.mjs "$PWD" tauri/e2e/out/exp-cache-50k.json
+
+      - name: Lessons — Electron index memory: index in memory (upper bound of build-in-memory), 10k and 50k
+        if: inputs.scope == 'lessons'
+        timeout-minutes: 5
+        continue-on-error: true
+        env:
+          REQOCHET_EXP: memory
+          REQOCHET_ONLY_DATA: '1'
+        run: |
+          $env:REQOCHET_TEST_DATA = '10000'; $env:REQOCHET_LABEL = 'Electron memory 10k'
+          node tauri/e2e/calls-electron.mjs "$PWD" tauri/e2e/out/exp-memory-10k.json
+          $env:REQOCHET_TEST_DATA = '50000'; $env:REQOCHET_LABEL = 'Electron memory 50k'
+          node tauri/e2e/calls-electron.mjs "$PWD" tauri/e2e/out/exp-memory-50k.json
+
+      - name: Lessons — Electron index nojournal: no journal, no syncs, 10k and 50k
+        if: inputs.scope == 'lessons'
+        timeout-minutes: 5
+        continue-on-error: true
+        env:
+          REQOCHET_EXP: nojournal
+          REQOCHET_ONLY_DATA: '1'
+        run: |
+          $env:REQOCHET_TEST_DATA = '10000'; $env:REQOCHET_LABEL = 'Electron nojournal 10k'
+          node tauri/e2e/calls-electron.mjs "$PWD" tauri/e2e/out/exp-nojournal-10k.json
+          $env:REQOCHET_TEST_DATA = '50000'; $env:REQOCHET_LABEL = 'Electron nojournal 50k'
+          node tauri/e2e/calls-electron.mjs "$PWD" tauri/e2e/out/exp-nojournal-50k.json
 
       - name: Same project in both apps — matrix size, PDF of all items, trips for one item (Tauri)
         if: inputs.scope == 'all' || inputs.scope == '' || inputs.scope == 'compare'
@@ -277,13 +369,13 @@ jobs:
           if ($lines) { echo "::warning title=E2E scenarios failing (Tauri)::$(($lines -join ' %0A ').Replace('::', ': :'))" }
 
       - name: Single instance — a second start with the same data folder quits
-        if: inputs.scope != 'installer' && inputs.scope != 'compare' && inputs.scope != 'speed'
+        if: inputs.scope != 'installer' && inputs.scope != 'compare' && inputs.scope != 'speed' && inputs.scope != 'lessons'
         timeout-minutes: 5
         continue-on-error: true
         run: node tauri/e2e/single-instance.mjs
 
       - name: Update 0.0.1 → 0.0.2 and restart by itself; a changed installer must be refused
-        if: inputs.scope != 'installer' && inputs.scope != 'compare' && inputs.scope != 'speed'
+        if: inputs.scope != 'installer' && inputs.scope != 'compare' && inputs.scope != 'speed' && inputs.scope != 'lessons'
         timeout-minutes: 5
         run: |
           $srv = Start-Process python -ArgumentList '-m', 'http.server', '8765', '--directory', 'serve' -PassThru -WindowStyle Hidden

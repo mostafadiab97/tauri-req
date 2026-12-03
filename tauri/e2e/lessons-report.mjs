@@ -16,16 +16,17 @@ if (!t || !e) {
   console.log(`No lessons data (Tauri ${!!t}, Electron ${!!e})`)
   process.exit(0)
 }
+const other = process.env.REQOCHET_LABEL ?? 'Electron'
 const sum = (l) => l.releaseSteps.reduce((a, [, ms]) => a + ms, 0)
 const lines = [
-  `Release self-test: Tauri ${sum(t)} ms, Electron ${sum(e)} ms`,
-  `Git processes in it: Tauri ${t.releaseGit?.processes} taking ${t.releaseGit?.ms} ms in all; Electron ${e.releaseGit?.processes} taking ${e.releaseGit?.ms} ms`,
-  `One "git --version" from the core: Tauri ${t.gitStartMs} ms, Electron ${e.gitStartMs} ms`
+  `Release self-test: Tauri ${sum(t)} ms, ${other} ${sum(e)} ms`,
+  `Git processes in it: Tauri ${t.releaseGit?.processes} taking ${t.releaseGit?.ms} ms in all; ${other} ${e.releaseGit?.processes} taking ${e.releaseGit?.ms} ms`,
+  `One "git --version" from the core: Tauri ${t.gitStartMs} ms, ${other} ${e.gitStartMs} ms`
 ]
 const em = new Map(e.releaseSteps)
 const steps = t.releaseSteps.map(([name, ms]) => `${name}: ${ms} vs ${em.get(name) ?? '?'} ms`)
 console.log([...lines, ...steps].join('\n'))
 if (process.env.GITHUB_ACTIONS) {
-  for (const l of lines) console.log(`::notice title=Lessons::${l}`)
-  console.log(`::notice title=Lessons — steps (Tauri vs Electron)::${steps.join(' | ')}`)
+  for (const l of lines) console.log(`::notice title=Lessons (Tauri vs ${other})::${l}`)
+  console.log(`::notice title=Lessons — steps (Tauri vs ${other})::${steps.join(' | ')}`)
 }
