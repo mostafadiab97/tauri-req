@@ -1,0 +1,31 @@
+// Release self-test in both apps, step by step, with the Git processes each started (for the lessons write-up).
+//   node tauri/e2e/lessons-report.mjs <calls-tauri.json> <calls-electron.json>
+import { readFileSync } from 'node:fs'
+
+const [tf, ef] = process.argv.slice(2)
+const load = (f) => {
+  try {
+    return JSON.parse(readFileSync(f, 'utf8')).lessons ?? null
+  } catch {
+    return null
+  }
+}
+const t = load(tf)
+const e = load(ef)
+if (!t || !e) {
+  console.log(`No lessons data (Tauri ${!!t}, Electron ${!!e})`)
+  process.exit(0)
+}
+const sum = (l) => l.releaseSteps.reduce((a, [, ms]) => a + ms, 0)
+const lines = [
+  `Release self-test: Tauri ${sum(t)} ms, Electron ${sum(e)} ms`,
+  `Git processes in it: Tauri ${t.releaseGit?.processes} taking ${t.releaseGit?.ms} ms in all; Electron ${e.releaseGit?.processes} taking ${e.releaseGit?.ms} ms`,
+  `One "git --version" from the core: Tauri ${t.gitStartMs} ms, Electron ${e.gitStartMs} ms`
+]
+const em = new Map(e.releaseSteps)
+const steps = t.releaseSteps.map(([name, ms]) => `${name}: ${ms} vs ${em.get(name) ?? '?'} ms`)
+console.log([...lines, ...steps].join('\n'))
+if (process.env.GITHUB_ACTIONS) {
+  for (const l of lines) console.log(`::notice title=Lessons::${l}`)
+  console.log(`::notice title=Lessons — steps (Tauri vs Electron)::${steps.join(' | ')}`)
+}

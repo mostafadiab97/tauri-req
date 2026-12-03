@@ -63,6 +63,8 @@ export async function runCallsMode(dataCount: number, onlyData = false, probe: {
       onlyData,
       probeRepo: probe.repo,
       pdf: probe.pdf,
+      gitTotals: () => hook('gitTotals'),
+      gitStarts: (n: number) => hook('gitStarts', n),
       trips: async () => ((await hook('batchStats')) as { trips: Record<string, number> }).trips,
       // partial results after every call: a hang still leaves the calls done so far
       progress: (results: unknown) => invoke('test_report', { text: JSON.stringify({ engine: 'tauri', partial: true, results }), exit: false })

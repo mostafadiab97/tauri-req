@@ -23,9 +23,17 @@ interface Opts {
 }
 
 export const gitStats: Record<string, number> = {}
+/** Git processes started and the time from asking to the answer (the calls test compares it with Electron). */
+export const gitTotals = { n: 0, ms: 0 }
 const run = (file: string, args: string[], o: Opts, input: Uint8Array | null): Promise<RunRes> => {
   const sub = args.find((a, i) => !a.startsWith('-') && args[i - 1] !== '-c' && args[i - 1] !== '-C') ?? '?'
   gitStats[sub] = (gitStats[sub] ?? 0) + 1
+  const t0 = performance.now()
+  const done = <T>(v: T): T => {
+    gitTotals.n++
+    gitTotals.ms += performance.now() - t0
+    return v
+  }
   return coreJson<RunRes>('run', {
     ...{
       file,
@@ -36,7 +44,7 @@ const run = (file: string, args: string[], o: Opts, input: Uint8Array | null): P
       timeout_ms: o.timeout ?? null,
       max_buffer: o.maxBuffer ?? null
     }
-  })
+  }).then(done)
 }
 
 class Stdin extends EventEmitter {

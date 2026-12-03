@@ -1,6 +1,6 @@
 // Core-side test hook (registered only when REQOCHET_TEST is set): temporary folders, git, files, dialog answers.
 import { join } from 'pathe'
-import { execFile, gitStats } from './shims/child_process'
+import { execFile, gitStats, gitTotals } from './shims/child_process'
 import { mkdtemp, writeFile } from './shims/fs-promises'
 import { tmpdir } from './shims/small'
 import { dialog, handlers } from './shims/electron'
@@ -19,6 +19,14 @@ export function registerTestHook(): void {
     switch (op) {
       case 'batchStats':
         return { ...batchStats, git: { ...gitStats }, trips: { ...tripStats } }
+      case 'gitTotals':
+        return { ...gitTotals }
+      case 'gitStarts': {
+        // n × "git --version", one after another: the cost of starting one Git process from the core
+        const t0 = performance.now()
+        for (let i = 0; i < Number(args[0]); i++) await new Promise((resolve, reject) => execFile('git', ['--version'], {}, (err) => (err ? reject(err) : resolve(null))))
+        return (performance.now() - t0) / Number(args[0])
+      }
       case 'tmp':
         return mkdtemp(join(tmpdir(), `rq-${String(args[0])}-`))
       case 'git':

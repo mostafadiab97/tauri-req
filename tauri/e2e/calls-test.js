@@ -236,12 +236,20 @@ export async function runCalls(api, env) {
   await T('saveProblemReport', () => api.saveProblemReport('calls test'), isOk)
   const count = env.dataCount ?? 500
   const data = await T('runDataSelfTest', () => api.runDataSelfTest(count), (v) => v.items === count)
-  await T('runReleaseSelfTest', () => api.runReleaseSelfTest(), (v) => v.ok === true)
+  // the release self-test, step by step, with the Git processes it started (where Tauri and Electron differ)
+  const g0 = env.gitTotals ? await env.gitTotals() : null
+  const rel = await T('runReleaseSelfTest', () => api.runReleaseSelfTest(), (v) => v.ok === true)
+  const g1 = env.gitTotals ? await env.gitTotals() : null
+  const lessons = {
+    releaseSteps: (rel?.steps ?? []).map((s) => [s.name, s.ms]),
+    releaseGit: g0 && g1 ? { processes: g1.n - g0.n, ms: Math.round(g1.ms - g0.ms) } : null,
+    gitStartMs: env.gitStarts ? Math.round((await env.gitStarts(30)) * 10) / 10 : null
+  }
   const empty = await env.tmp('calls-new')
   await env.answer({ open: [csv, empty] })
   await T('newProjectFromFile', () => api.newProjectFromFile(), hasOk)
   await T('closeRepository', () => api.closeRepository(), resolves)
   await T('forgetRecentRepository', () => api.forgetRecentRepository(root), resolves)
 
-  return { results, totalMs: Math.round(performance.now() - started), out, data: data ?? null }
+  return { results, totalMs: Math.round(performance.now() - started), out, data: data ?? null, lessons }
 }

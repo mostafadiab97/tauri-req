@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       scope:
-        description: 'all = everything; restart = update + restart diagnostics; installer = the owner''s preview installer; compare = 10,005-item project in both apps (matrix, PDF export, trips); speed = before/after the speed work and Electron (10k, 50k, re-open)'
+        description: 'all = everything; restart = update + restart diagnostics; installer = the owner''s preview installer; compare = 10,005-item project in both apps (matrix, PDF export, trips); lessons = release self-test step by step and Git process timings in both apps; speed = before/after the speed work and Electron (10k, 50k, re-open)'
         type: choice
-        options: [all, restart, installer, compare, speed]
+        options: [all, restart, installer, compare, speed, lessons]
         default: all
       upload:
         description: 'installer scope: keep the installer as a run artifact (7 days)'
@@ -114,15 +114,23 @@ jobs:
           git config --global init.defaultBranch main
 
       - name: Calls test — every window.reqochet call + the screens-refused checks
-        if: inputs.scope == 'all' || inputs.scope == '' || inputs.scope == 'speed'
+        if: inputs.scope == 'all' || inputs.scope == '' || inputs.scope == 'speed' || inputs.scope == 'lessons'
         timeout-minutes: 5
         continue-on-error: true
         run: node tauri/e2e/calls-run.mjs tauri/e2e/out/calls-tauri.json
 
       - name: Build the Electron app from the same commit (baseline)
-        if: inputs.scope == 'all' || inputs.scope == '' || inputs.scope == 'compare' || inputs.scope == 'speed'
+        if: inputs.scope == 'all' || inputs.scope == '' || inputs.scope == 'compare' || inputs.scope == 'speed' || inputs.scope == 'lessons'
         timeout-minutes: 15
         run: npm run build
+
+      - name: Lessons — the calls test in Electron (same commit), then both release self-tests side by side
+        if: inputs.scope == 'lessons'
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          node tauri/e2e/calls-electron.mjs "$PWD" tauri/e2e/out/calls-electron.json
+          node tauri/e2e/lessons-report.mjs tauri/e2e/out/calls-tauri.json tauri/e2e/out/calls-electron.json
 
       - name: A sandbox-like project (10,005 items, the generator the sandbox was made with)
         if: inputs.scope == 'all' || inputs.scope == '' || inputs.scope == 'compare' || inputs.scope == 'speed'

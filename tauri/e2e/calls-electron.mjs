@@ -31,7 +31,33 @@ await e.evaluate(({ dialog }) => {
   dialog.showSaveDialog = async () => (g.__save.length ? { canceled: false, filePath: g.__save.shift() } : { canceled: true })
   dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false })
 })
+// time every child process the app starts (all are git): from start to exit, as the Tauri shim counts them
+await e.evaluate(() => {
+  const g = globalThis
+  const cp = process.getBuiltinModule('child_process')
+  g.__git = { n: 0, ms: 0 }
+  for (const k of ['execFile', 'spawn']) {
+    const orig = cp[k]
+    cp[k] = function (...a) {
+      const t0 = performance.now()
+      const child = orig.apply(this, a)
+      child.once('close', () => {
+        g.__git.n++
+        g.__git.ms += performance.now() - t0
+      })
+      return child
+    }
+  }
+})
 const env = {
+  gitTotals: () => e.evaluate(() => ({ ...globalThis.__git })),
+  gitStarts: (n) =>
+    e.evaluate(async (_x, k) => {
+      const cp = process.getBuiltinModule('child_process')
+      const t0 = performance.now()
+      for (let i = 0; i < k; i++) await new Promise((res, rej) => cp.execFile('git', ['--version'], { windowsHide: true }, (err) => (err ? rej(err) : res(null))))
+      return (performance.now() - t0) / k
+    }, n),
   tmp: (name) => e.evaluate((_x, n) => { const fs = process.getBuiltinModule('fs'); const os = process.getBuiltinModule('os'); const p = process.getBuiltinModule('path'); return fs.mkdtempSync(p.join(os.tmpdir(), `rq-${n}-`)) }, name),
   git: (cwd, args) => e.evaluate((_x, [c, a]) => process.getBuiltinModule('child_process').execFileSync('git', a, { cwd: c, encoding: 'utf8' }), [cwd, args]),
   write: (path, text) => e.evaluate((_x, [p, t]) => process.getBuiltinModule('fs').writeFileSync(p, t), [path, text]),
