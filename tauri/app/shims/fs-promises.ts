@@ -5,6 +5,7 @@ import { Dirent, Stats, dec, enc, encodingOf, type Kind } from './fsbase'
 import { norm, info, speedOn } from './env'
 import { batched, b64, fromB64 } from './batch'
 import { forget, knownDir, recall, remember, rememberDir } from './statcache'
+import { forgetIndexFiles } from './sqlite'
 
 /** Bulk calls on (default) or off (REQOCHET_FS_BATCH=0, to measure the difference). */
 const useBatch = (): boolean => info.env.REQOCHET_FS_BATCH !== '0'
@@ -96,12 +97,13 @@ export const rename = (from: string, to: string): Promise<void> => {
 
 export const rm = (path: string, opts?: { recursive?: boolean; force?: boolean }): Promise<void> => {
   forget(norm(String(path)))
+  forgetIndexFiles(String(path))
   return useBatch()
     ? batched({ op: 'rm', path: norm(String(path)), recursive: !!opts?.recursive, force: !!opts?.force })
     : call('fs_rm', { path: norm(String(path)), recursive: !!opts?.recursive, force: !!opts?.force }, path)
 }
 
-export const unlink = (path: string): Promise<void> => (forget(norm(String(path))), call('fs_rm', { path: norm(String(path)), recursive: false, force: false }, path))
+export const unlink = (path: string): Promise<void> => (forget(norm(String(path))), forgetIndexFiles(String(path)), call('fs_rm', { path: norm(String(path)), recursive: false, force: false }, path))
 
 export const rmdir = (path: string): Promise<void> => (forget(norm(String(path))), call('fs_rmdir', { path: norm(String(path)) }, path))
 

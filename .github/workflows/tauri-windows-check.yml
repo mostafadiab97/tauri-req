@@ -114,7 +114,7 @@ jobs:
           git config --global init.defaultBranch main
 
       - name: Calls test — every window.reqochet call + the screens-refused checks
-        if: inputs.scope == 'all' || inputs.scope == ''
+        if: inputs.scope == 'all' || inputs.scope == '' || inputs.scope == 'speed'
         timeout-minutes: 5
         continue-on-error: true
         run: node tauri/e2e/calls-run.mjs tauri/e2e/out/calls-tauri.json

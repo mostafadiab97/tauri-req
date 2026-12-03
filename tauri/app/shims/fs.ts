@@ -6,6 +6,7 @@ import * as promisesApi from './fs-promises'
 import { Dirent, Stats, encodingOf, syncCall, type Kind } from './fsbase'
 import { norm, watchListeners } from './env'
 import { forget, forgetAll } from './statcache'
+import { forgetIndexFiles } from './sqlite'
 
 export const promises = promisesApi
 export const constants = promisesApi.constants
@@ -47,6 +48,7 @@ export function statSync(path: string, opts?: { throwIfNoEntry?: boolean }): Sta
 export const renameSync = (from: string, to: string): void => void (forget(norm(String(from))), forget(norm(String(to))), syncCall({ op: 'rename', path: norm(String(from)), to: norm(String(to)) }))
 export const rmSync = (path: string, opts?: { recursive?: boolean; force?: boolean }): void => {
   forget(norm(String(path)))
+  forgetIndexFiles(String(path))
   try {
     syncCall({ op: 'rm', path: norm(String(path)), flag: !!opts?.recursive })
   } catch (e) {

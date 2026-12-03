@@ -96,8 +96,8 @@ export async function initEnv(): Promise<void> {
   // tests only: REQOCHET_SPEED=off measures the preview as it was before the speed work (build 3)
   if (info.env.REQOCHET_SPEED === 'off') return
   try {
-    indexPool = await sqlite3.installOpfsSAHPoolVfs({ name: 'reqochet-index', directory: '.reqochet-index', initialCapacity: 8 })
-    await indexPool.reserveMinimumCapacity(8)
+    indexPool = await sqlite3.installOpfsSAHPoolVfs({ name: 'reqochet-index', directory: '.reqochet-index', initialCapacity: 12 })
+    await indexPool.reserveMinimumCapacity(12)
   } catch (e) {
     indexPool = null
     indexPoolError = String((e as Error)?.message ?? e)

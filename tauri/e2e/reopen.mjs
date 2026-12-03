@@ -23,5 +23,12 @@ for (const n of [1, 2]) {
     times.push(null)
   }
 }
-console.log(`${label}: first opening ${times[0]} ms, re-opening ${times[1]} ms`)
-if (process.env.GITHUB_ACTIONS) console.log(`::notice title=Re-open sandbox (${label})::first opening ${times[0]} ms, re-opening in a new start ${times[1]} ms`)
+// which index the app used (Tauri logs it at start)
+let mode = ''
+try {
+  mode = (readFileSync(join(userData, 'logs', 'reqochet.log'), 'utf8').match(/Index: [^\r\n]*/g) ?? []).pop() ?? ''
+} catch {
+  mode = ''
+}
+console.log(`${label}: first opening ${times[0]} ms, re-opening ${times[1]} ms ${mode}`)
+if (process.env.GITHUB_ACTIONS) console.log(`::notice title=Re-open sandbox (${label})::first opening ${times[0]} ms, re-opening in a new start ${times[1]} ms. ${mode}`)
